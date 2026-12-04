@@ -29,11 +29,16 @@
   const clearRoom = document.getElementById('clear-room');
   const refreshRoom = document.getElementById('refresh-room');
   const syncState = document.getElementById('sync-state');
+  const startDate = document.getElementById('start-date');
+  const startTime = document.getElementById('start-time');
+  const setStart = document.getElementById('set-start');
+  const startTimeDisplay = document.getElementById('start-time-display');
 
   let players = [];
   let currentRoom = '';
   let syncing = false;
   let roomTimer = null;
+  let startAt = null;
 
   function makeClientId() {
     if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -120,7 +125,8 @@
       if (i >= 0) list.splice(i, 1);
       return;
     }
-    if (op.op === 'clear') { list.length = 0; }
+    if (op.op === 'clear') { list.length = 0; return; }
+    if (op.op === 'start') { startAt = op.value || null; }
   }
   async function publish(op, at) {
     const payload = Object.assign({}, op, { v: 1, by: clientId, at: at || Date.now() });
@@ -167,6 +173,7 @@
     if (!(options && options.silent)) setSync('正在同步', 'loading');
     try {
       const next = [];
+      startAt = null;
       const events = await fetchEvents(currentRoom);
       events.forEach(ev => applyOp(next, ev.op));
       players = next;
@@ -276,6 +283,15 @@
     defenseCount.textContent = d + '/5';
     clearRoom.disabled = players.length === 0;
     updateRoomHeader();
+    if (startAt) {
+      const d = new Date(startAt);
+      const pad = n => String(n).padStart(2, '0');
+      startTimeDisplay.textContent = '最终开局时间：' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+      startTimeDisplay.className = 'start-time ok';
+    } else {
+      startTimeDisplay.textContent = '最终开局时间：未设置';
+      startTimeDisplay.className = 'start-time';
+    }
     renderTeam('attackers', attackSlots);
     renderTeam('defenders', defenseSlots);
   }
@@ -285,6 +301,7 @@
     currentRoom = normalizeRoom(roomInput.value);
     writeLastRoom(currentRoom);
     players = [];
+    startAt = null;
     render();
     setSync('正在同步', 'loading');
     clearTimeout(roomTimer);
@@ -315,6 +332,13 @@
     if (!ROOM_RE.test(currentRoom) || !players.length) return;
     if (!window.confirm('清空本房间报名名单？')) return;
     await commit({ room: currentRoom, op: 'clear' }, '本房间名单已清空');
+  });
+  setStart.addEventListener('click', async () => {
+    if (!startDate.value || !startTime.value) return showMessage('请选择开局日期和开局时间', 'error');
+    const ts = new Date(startDate.value + 'T' + startTime.value).getTime();
+    if (Number.isNaN(ts)) return showMessage('开局时间格式不正确', 'error');
+    if (!ROOM_RE.test(currentRoom)) return showMessage('请先填写有效房间号', 'error');
+    await commit({ room: currentRoom, op: 'start', value: ts }, '开局时间已同步');
   });
 
   const params = new URLSearchParams(location.search);

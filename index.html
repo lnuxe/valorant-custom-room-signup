@@ -25,6 +25,11 @@
 
     <section class="card">
       <form id="signup-form" novalidate>
+        <div class="start-row">
+          <label class="field" for="start-date"><span>开局日期</span><input id="start-date" type="date"></label>
+          <label class="field" for="start-time"><span>开局时间</span><input id="start-time" type="time"></label>
+          <button type="button" id="set-start" class="set-start">设置开局时间</button>
+        </div>
         <div class="fields">
           <label class="field" for="room-no"><span>房间号</span><input id="room-no" name="room" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="例如 2049" required></label>
           <label class="field" for="game-id"><span>游戏 ID</span><input id="game-id" name="gameId" type="text" maxlength="32" autocomplete="off" placeholder="例如 Jett#1024" required></label>
@@ -59,7 +64,7 @@
           </label>
           <button class="save" type="submit">保存报名 <span>→</span></button>
         </div>
-        <p class="hint">游戏 ID 格式：昵称#数字标签；房间号 3–12 位数字；攻防各 5 席，共 10 人。名单共享保存，刷新或等待 10 秒自动同步。</p>
+        <p class="hint">游戏 ID 格式：昵称#数字标签；房间号 3–12 位数字；攻防各 5 席，共 10 人。可设置最终开局时间；名单共享保存，刷新或等待 10 秒自动同步。</p>
         <div class="message" id="message" role="status" aria-live="polite"></div>
       </form>
     </section>
@@ -69,6 +74,7 @@
         <div>
           <h2>10 人房间名单</h2>
           <p id="room-caption">房间 ----</p>
+          <p id="start-time-display" class="start-time">最终开局时间：未设置</p>
         </div>
         <div class="roster-actions">
           <span id="capacity">0 / 10</span>

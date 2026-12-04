@@ -25,6 +25,11 @@ h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); letter-spacing: .06em; }
 .card { padding: 18px; }
 .card::before, .roster-card::before { content: ''; position: absolute; top: 0; left: 0; width: 110px; height: 3px; background: var(--red); }
 .fields { display: grid; grid-template-columns: 130px minmax(180px, 1fr) 120px 110px 120px; gap: 10px; }
+.start-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.set-start { height: 40px; align-self: end; border: 1px solid rgba(83,216,197,.5); background: transparent; color: var(--cyan); font-size: 12px; padding: 0 14px; letter-spacing: .06em; }
+.set-start:hover { background: rgba(83,216,197,.1); }
+.roster-head .start-time { color: var(--muted); font-size: 11px; margin-top: 4px; }
+.roster-head .start-time.ok { color: var(--cyan); }
 .field { display: grid; gap: 6px; min-width: 0; }
 .field > span { color: var(--muted); font-size: 11px; letter-spacing: .12em; }
 input[type='text'], select { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 0; color: var(--white); background: rgba(8,16,24,.72); font-size: 13px; }
@@ -93,6 +98,7 @@ input[type='text']:focus, select:focus { border-color: var(--cyan); box-shadow: 
   .intro { margin-top: 12px; }
   .card, .roster-card { padding: 14px; }
   .fields { grid-template-columns: 1fr; }
+  .start-row { grid-template-columns: 1fr; }
   .roster-head { align-items: flex-start; }
   .player-card { grid-template-columns: 1fr 1fr 46px 28px; }
   .player-id { grid-column: 1 / -1; }
