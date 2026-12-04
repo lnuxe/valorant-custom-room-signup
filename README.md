@@ -2,7 +2,9 @@
 
 一个纯静态的单页报名终端。视觉语言参考网络上公开索引的 VALORANT Custom Game / Lobby 界面截图，用 HTML、CSS 与原生 JavaScript 重新绘制；支持输入「昵称」和「#数字标签」，自动写入 5v5 队伍席位。
 
-在线地址：PAGES_URL_PLACEHOLDER
+在线地址：https://lnuxe.github.io/valorant-custom-room-signup/
+
+源码仓库：https://github.com/lnuxe/valorant-custom-room-signup
 
 ## 页面预览
 
