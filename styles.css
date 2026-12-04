@@ -43,9 +43,14 @@ input[type='text']:focus, select:focus { border-color: var(--cyan); box-shadow: 
 .roster-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .roster-head h2 { margin: 0; font-size: 17px; letter-spacing: .06em; }
 .roster-head p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
-.roster-actions { display: flex; align-items: center; gap: 12px; }
-.roster-actions span { font-size: 13px; font-weight: 700; letter-spacing: .1em; }
-#clear-room { border: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font-size: 11px; }
+.roster-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; }
+.roster-actions > span { font-size: 13px; font-weight: 700; letter-spacing: .1em; }
+.roster-actions .sync { font-size: 10px; font-weight: 400; letter-spacing: 0; padding: 3px 8px; border: 1px solid var(--line); }
+.sync.loading { color: var(--muted); }
+.sync.ok { color: var(--cyan); border-color: rgba(83,216,197,.45); }
+.sync.error { color: #ff7b86; border-color: rgba(255,70,85,.5); }
+#refresh-room, #clear-room { border: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font-size: 11px; }
+#refresh-room:hover { border-color: var(--cyan); color: var(--cyan); }
 #clear-room:hover { border-color: var(--red); color: var(--red); }
 #clear-room:disabled { opacity: .4; cursor: default; }
 .teams { display: grid; grid-template-columns: 1fr 42px 1fr; gap: 10px; padding-top: 14px; }

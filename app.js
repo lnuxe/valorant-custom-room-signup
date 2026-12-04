@@ -1,6 +1,10 @@
 (() => {
   'use strict';
-  const STORAGE_KEY = 'valorant-room-roster-v1';
+  const SITE_ID = 'lnuxe-vcr-20261204';
+  const DEFAULT_ROOM = '2049';
+  const POLL_MS = 10000;
+  const LAST_ROOM_KEY = 'valorant-room-last-v1';
+  const CACHE_KEY = 'valorant-room-cache-v1';
   const NICK_RE = /^[\p{L}\p{N}_\- ]{2,16}$/u;
   const TAG_RE = /^\d{1,5}$/;
   const ROOM_RE = /^\d{3,12}$/;
@@ -23,9 +27,19 @@
   const attackSlots = document.getElementById('attack-slots');
   const defenseSlots = document.getElementById('defense-slots');
   const clearRoom = document.getElementById('clear-room');
+  const refreshRoom = document.getElementById('refresh-room');
+  const syncState = document.getElementById('sync-state');
 
-  let records = loadRecords();
+  let players = [];
   let currentRoom = '';
+  let syncing = false;
+  let roomTimer = null;
+
+  function makeClientId() {
+    if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+  }
+  const clientId = makeClientId();
 
   function uid() { return 'p-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
   function normalizeRoom(value) { return String(value || '').replace(/[^0-9]/g, '').slice(0, 12); }
@@ -38,15 +52,29 @@
     if (!NICK_RE.test(nickname) || !TAG_RE.test(tag)) return null;
     return { nickname: nickname, tag: tag, gameId: nickname + '#' + tag };
   }
-  function loadRecords() {
+  function readLastRoom() {
+    try { return normalizeRoom(localStorage.getItem(LAST_ROOM_KEY) || ''); } catch (err) { return ''; }
+  }
+  function writeLastRoom(room) {
+    try { localStorage.setItem(LAST_ROOM_KEY, room); } catch (err) { /* storage blocked */ }
+  }
+  function readCache(room) {
     try {
-      const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-      if (!Array.isArray(data)) return [];
-      return data.filter(item => item && item.uid && item.gameId && item.room && (item.team === 'attackers' || item.team === 'defenders'));
+      const all = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+      return Array.isArray(all[room]) ? all[room] : [];
     } catch (err) { return []; }
   }
-  function saveRecords() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records)); } catch (err) { /* storage blocked */ }
+  function writeCache(room, list) {
+    try {
+      const all = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+      all[room] = list;
+      localStorage.setItem(CACHE_KEY, JSON.stringify(all));
+    } catch (err) { /* storage blocked */ }
+  }
+  function topicFor(room) { return SITE_ID + '-room-' + room; }
+  function setSync(text, kind) {
+    syncState.textContent = text;
+    syncState.className = 'sync' + (kind ? ' ' + kind : '');
   }
   function showMessage(text, kind) {
     message.textContent = text || '';
@@ -57,18 +85,115 @@
     roomDisplay.textContent = label;
     roomCaption.textContent = '房间 ' + label;
   }
-  function visibleRecords() {
-    if (!ROOM_RE.test(currentRoom)) return [];
-    return records.filter(item => item.room === currentRoom).slice(0, 10);
-  }
-  function countTeam(team) { return visibleRecords().filter(item => item.team === team).length; }
-  function chooseTeam(requested) {
-    const a = countTeam('attackers');
-    const d = countTeam('defenders');
+  function teamCount(list, team) { return list.filter(item => item.team === team).length; }
+  function chooseTeamFor(list, requested) {
+    const a = teamCount(list, 'attackers');
+    const d = teamCount(list, 'defenders');
     if (requested === 'attackers') return a < 5 ? 'attackers' : null;
     if (requested === 'defenders') return d < 5 ? 'defenders' : null;
     if (a <= d) return a < 5 ? 'attackers' : (d < 5 ? 'defenders' : null);
     return d < 5 ? 'defenders' : (a < 5 ? 'attackers' : null);
+  }
+  function applyOp(list, op) {
+    if (!op || op.v !== 1 || op.room !== currentRoom) return;
+    if (op.op === 'add') {
+      const p = op.player;
+      if (!p || !p.uid || !p.gameId) return;
+      if (list.length >= 10) return;
+      const lower = String(p.gameId).toLowerCase();
+      if (list.some(item => String(item.gameId).toLowerCase() === lower)) return;
+      const team = chooseTeamFor(list, p.preferredTeam || 'auto');
+      if (!team) return;
+      list.push({ uid: p.uid, nickname: p.nickname, tag: p.tag, gameId: p.gameId, rank: p.rank || '未定', role: p.role || '自由人', team: team, createdAt: p.createdAt || Date.now() });
+      return;
+    }
+    if (op.op === 'patch') {
+      const i = list.findIndex(item => item.uid === op.uid);
+      if (i < 0) return;
+      const patch = op.patch || {};
+      if (patch.team && patch.team !== list[i].team && teamCount(list, patch.team) >= 5) return;
+      Object.assign(list[i], patch);
+      return;
+    }
+    if (op.op === 'delete') {
+      const i = list.findIndex(item => item.uid === op.uid);
+      if (i >= 0) list.splice(i, 1);
+      return;
+    }
+    if (op.op === 'clear') { list.length = 0; }
+  }
+  async function publish(op, at) {
+    const payload = Object.assign({}, op, { v: 1, by: clientId, at: at || Date.now() });
+    const res = await fetch('https://ntfy.sh/' + topicFor(op.room), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error('publish ' + res.status);
+  }
+  async function waitForEvent(op, at) {
+    for (let i = 0; i < 8; i++) {
+      try {
+        const events = await fetchEvents(currentRoom);
+        if (events.some(ev => ev.op.at === at && ev.op.op === op.op)) return true;
+      } catch (err) { /* retry */ }
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+    return false;
+  }
+  async function fetchEvents(room) {
+    const url = 'https://ntfy.sh/' + topicFor(room) + '/json?poll=1&since=all';
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('ntfy ' + res.status);
+    const text = await res.text();
+    const events = [];
+    text.split(/\r?\n/).forEach(line => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      try {
+        const e = JSON.parse(trimmed);
+        if (!e || e.event !== 'message') return;
+        const op = JSON.parse(e.message);
+        if (op && op.v === 1 && op.room === room) events.push({ id: e.id, time: e.time, op: op });
+      } catch (err) { /* skip non json */ }
+    });
+    events.sort((a, b) => (a.time - b.time) || a.id.localeCompare(b.id));
+    return events;
+  }
+  async function refresh(options) {
+    if (!ROOM_RE.test(currentRoom)) { players = []; render(); setSync('请输入房间号', 'error'); return false; }
+    if (syncing) return false;
+    syncing = true;
+    if (!(options && options.silent)) setSync('正在同步', 'loading');
+    try {
+      const next = [];
+      const events = await fetchEvents(currentRoom);
+      events.forEach(ev => applyOp(next, ev.op));
+      players = next;
+      writeCache(currentRoom, players);
+      render();
+      setSync('已同步', 'ok');
+      return true;
+    } catch (err) {
+      players = readCache(currentRoom);
+      render();
+      setSync('同步失败，显示本机缓存', 'error');
+      return false;
+    } finally { syncing = false; }
+  }
+  async function commit(op, successMessage) {
+    setSync('正在同步', 'loading');
+    const at = Date.now();
+    try { await publish(op, at); } catch (err) {
+      setSync('同步失败，显示本机缓存', 'error');
+      showMessage('同步失败，操作未提交', 'error');
+      return false;
+    }
+    await waitForEvent(op, at);
+    let ok = await refresh({ silent: true });
+    if (!ok) { await new Promise(resolve => setTimeout(resolve, 300)); ok = await refresh({ silent: true }); }
+    if (ok) showMessage(successMessage, 'ok');
+    return ok;
   }
   function makeText(tagName, className, text) {
     const node = document.createElement(tagName);
@@ -91,21 +216,19 @@
     return select;
   }
   function updateRecord(id, patch) {
-    const item = records.find(record => record.uid === id);
+    const item = players.find(record => record.uid === id);
     if (!item) return;
-    Object.assign(item, patch);
-    saveRecords(); render(); showMessage('已更新选手信息', 'ok');
+    commit({ room: currentRoom, op: 'patch', uid: id, patch: patch }, '已更新选手信息');
   }
   function switchTeam(id) {
-    const item = records.find(record => record.uid === id);
+    const item = players.find(record => record.uid === id);
     if (!item) return;
     const target = item.team === 'attackers' ? 'defenders' : 'attackers';
-    if (countTeam(target) >= 5) return showMessage('目标队伍已满', 'error');
+    if (teamCount(players, target) >= 5) return showMessage('目标队伍已满', 'error');
     updateRecord(id, { team: target });
   }
   function deleteRecord(id) {
-    records = records.filter(record => record.uid !== id);
-    saveRecords(); render(); showMessage('已移除选手', 'ok');
+    commit({ room: currentRoom, op: 'delete', uid: id }, '已移除选手');
   }
   function createEmptySlot(team, index) {
     const button = document.createElement('button');
@@ -141,61 +264,70 @@
     return card;
   }
   function renderTeam(team, container) {
-    const players = visibleRecords().filter(item => item.team === team).slice(0, 5);
+    const teamPlayers = players.filter(item => item.team === team).slice(0, 5);
     container.textContent = '';
-    for (let i = 0; i < 5; i++) container.append(players[i] ? createPlayerCard(players[i], team) : createEmptySlot(team, i));
+    for (let i = 0; i < 5; i++) container.append(teamPlayers[i] ? createPlayerCard(teamPlayers[i], team) : createEmptySlot(team, i));
   }
   function render() {
-    const visible = visibleRecords();
-    const a = countTeam('attackers');
-    const d = countTeam('defenders');
-    capacity.textContent = visible.length + ' / 10';
+    const a = teamCount(players, 'attackers');
+    const d = teamCount(players, 'defenders');
+    capacity.textContent = players.length + ' / 10';
     attackCount.textContent = a + '/5';
     defenseCount.textContent = d + '/5';
-    clearRoom.disabled = visible.length === 0;
+    clearRoom.disabled = players.length === 0;
     updateRoomHeader();
     renderTeam('attackers', attackSlots);
     renderTeam('defenders', defenseSlots);
   }
 
-  const params = new URLSearchParams(location.search);
-  const urlRoom = normalizeRoom(params.get('room'));
-  if (ROOM_RE.test(urlRoom)) { currentRoom = urlRoom; roomInput.value = urlRoom; }
-  else currentRoom = normalizeRoom(roomInput.value);
-
   roomInput.addEventListener('input', () => {
     roomInput.value = normalizeRoom(roomInput.value);
     currentRoom = normalizeRoom(roomInput.value);
+    writeLastRoom(currentRoom);
+    players = [];
     render();
+    setSync('正在同步', 'loading');
+    clearTimeout(roomTimer);
+    roomTimer = setTimeout(() => { refresh(); }, 250);
   });
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     const parsed = parseGameId(gameInput.value);
     const room = normalizeRoom(roomInput.value);
     if (!parsed) return showMessage('请填写游戏 ID，格式：昵称#1234', 'error');
     if (!ROOM_RE.test(room)) return showMessage('请填写 3–12 位数字房间号', 'error');
+    const previousRoom = currentRoom;
     currentRoom = room;
     roomInput.value = room;
-    const visible = visibleRecords();
-    if (visible.length >= 10) return showMessage('房间 10 个席位已满', 'error');
-    if (visible.some(item => String(item.gameId).toLowerCase() === parsed.gameId.toLowerCase())) return showMessage('该游戏 ID 已报名此房间', 'error');
-    const team = chooseTeam(teamSelect.value);
-    if (!team) return showMessage('目标队伍已满，请切换攻防', 'error');
-    records.unshift({
-      uid: uid(), nickname: parsed.nickname, tag: parsed.tag, gameId: parsed.gameId,
-      room: room, team: team, rank: rankSelect.value, role: roleSelect.value, createdAt: Date.now()
-    });
-    saveRecords(); render();
-    gameInput.value = '';
-    gameInput.focus();
-    showMessage('已保存：' + parsed.gameId + ' → ' + TEAM_LABEL[team] + ' / ' + rankSelect.value + ' / ' + roleSelect.value, 'ok');
+    writeLastRoom(room);
+    if (previousRoom !== room) { players = []; render(); }
+    const ok = await refresh({ silent: true });
+    if (!ok) return;
+    if (players.length >= 10) return showMessage('房间 10 个席位已满', 'error');
+    const lower = parsed.gameId.toLowerCase();
+    if (players.some(item => String(item.gameId).toLowerCase() === lower)) return showMessage('该游戏 ID 已报名此房间', 'error');
+    const op = { room: room, op: 'add', player: { uid: uid(), nickname: parsed.nickname, tag: parsed.tag, gameId: parsed.gameId, preferredTeam: teamSelect.value, rank: rankSelect.value, role: roleSelect.value, createdAt: Date.now() } };
+    const done = await commit(op, '已保存：' + parsed.gameId + ' → 共享名单');
+    if (done) { gameInput.value = ''; gameInput.focus(); }
   });
-  clearRoom.addEventListener('click', () => {
-    if (!ROOM_RE.test(currentRoom) || !visibleRecords().length) return;
+  refreshRoom.addEventListener('click', () => refresh());
+  clearRoom.addEventListener('click', async () => {
+    if (!ROOM_RE.test(currentRoom) || !players.length) return;
     if (!window.confirm('清空本房间报名名单？')) return;
-    records = records.filter(item => item.room !== currentRoom);
-    saveRecords(); render(); showMessage('本房间名单已清空', 'ok');
+    await commit({ room: currentRoom, op: 'clear' }, '本房间名单已清空');
   });
 
+  const params = new URLSearchParams(location.search);
+  let startRoom = normalizeRoom(params.get('room'));
+  if (!ROOM_RE.test(startRoom)) startRoom = normalizeRoom(readLastRoom());
+  if (!ROOM_RE.test(startRoom)) startRoom = DEFAULT_ROOM;
+  currentRoom = startRoom;
+  roomInput.value = startRoom;
+  writeLastRoom(startRoom);
   render();
+  setSync('正在同步', 'loading');
+  refresh();
+  setInterval(() => { if (!document.hidden) refresh({ silent: true }); }, POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh({ silent: true }); });
+  window.addEventListener('online', () => refresh({ silent: true }));
 })();
