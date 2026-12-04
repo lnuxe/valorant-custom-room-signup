@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f1923">
-  <meta name="description" content="填写游戏 ID 与房间号，选择攻防、段位和位置，共享查看 10 人房间名单。">
+  <meta name="description" content="填写游戏 ID 与房间号，选择攻防、段位和位置，设置最终开局时间，实时共享 10 人房间名单。">
   <title>自定义房间报名 · 中文版</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
@@ -21,7 +21,7 @@
       <div class="room-chip">房间号 <strong id="room-display">----</strong></div>
     </header>
 
-    <p class="intro">填写游戏 ID 与房间号，选择攻防、段位和位置；名单会同步给其他人。</p>
+    <p class="intro">填写游戏 ID 与房间号，选择攻防、段位和位置；可设置最终开局时间，名单实时同步给其他人。</p>
 
     <section class="card">
       <form id="signup-form" novalidate>
@@ -64,7 +64,7 @@
           </label>
           <button class="save" type="submit">保存报名 <span>→</span></button>
         </div>
-        <p class="hint">游戏 ID 格式：昵称#数字标签；房间号 3–12 位数字；攻防各 5 席，共 10 人。可设置最终开局时间；名单共享保存，刷新或等待 10 秒自动同步。</p>
+        <p class="hint">游戏 ID 格式：昵称#数字标签；房间号 3–12 位数字；攻防各 5 席，共 10 人。可设置最终开局时间；名单实时同步，多人同时可见。</p>
         <div class="message" id="message" role="status" aria-live="polite"></div>
       </form>
     </section>
@@ -96,7 +96,7 @@
       </div>
     </section>
 
-    <footer class="foot">共享名单通过 ntfy 同步 · 刷新后仍可见</footer>
+    <footer class="foot">共享名单实时同步 · 刷新或换设备仍可见</footer>
   </main>
   <script src="app.js" defer></script>
 </body>

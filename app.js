@@ -1,10 +1,14 @@
 (() => {
   'use strict';
-  const SITE_ID = 'lnuxe-vcr-20261204';
+  const TOPIC_PREFIX = 'lnuxe-vcr-20261204';
+  const BROKERS = [
+    { url: 'wss://broker.hivemq.com:8884/mqtt', name: 'hivemq' },
+    { url: 'wss://test.mosquitto.org:8081/mqtt', name: 'mosquitto' },
+    { url: 'wss://broker.emqx.io:8084/mqtt', name: 'emqx' }
+  ];
   const DEFAULT_ROOM = '2049';
-  const POLL_MS = 10000;
-  const LAST_ROOM_KEY = 'valorant-room-last-v1';
-  const CACHE_KEY = 'valorant-room-cache-v1';
+  const LAST_ROOM_KEY = 'valorant-room-last-v2';
+  const CACHE_KEY = 'valorant-room-cache-v2';
   const NICK_RE = /^[\p{L}\p{N}_\- ]{2,16}$/u;
   const TAG_RE = /^\d{1,5}$/;
   const ROOM_RE = /^\d{3,12}$/;
@@ -34,20 +38,15 @@
   const setStart = document.getElementById('set-start');
   const startTimeDisplay = document.getElementById('start-time-display');
 
-  let players = [];
+  let state = { v: 1, room: '', players: [], startAt: null, rev: 0 };
   let currentRoom = '';
-  let syncing = false;
+  let currentTopic = '';
   let roomTimer = null;
-  let startAt = null;
-
-  function makeClientId() {
-    if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-    return 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
-  }
-  const clientId = makeClientId();
+  let lastIncomingRev = 0;
 
   function uid() { return 'p-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
   function normalizeRoom(value) { return String(value || '').replace(/[^0-9]/g, '').slice(0, 12); }
+  function topicFor(room) { return TOPIC_PREFIX + '/room-' + room + '/state'; }
   function parseGameId(value) {
     const text = String(value || '').trim().replace(/＃/g, '#').replace(/\s+/g, ' ');
     const parts = text.split('#');
@@ -66,17 +65,18 @@
   function readCache(room) {
     try {
       const all = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
-      return Array.isArray(all[room]) ? all[room] : [];
-    } catch (err) { return []; }
+      const item = all[room];
+      if (!item || !Array.isArray(item.players)) return { players: [], startAt: null, rev: 0 };
+      return { players: item.players, startAt: item.startAt || null, rev: Number(item.rev) || 0 };
+    } catch (err) { return { players: [], startAt: null, rev: 0 }; }
   }
-  function writeCache(room, list) {
+  function writeCache(room, doc) {
     try {
       const all = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
-      all[room] = list;
+      all[room] = { players: doc.players, startAt: doc.startAt || null, rev: doc.rev || 0 };
       localStorage.setItem(CACHE_KEY, JSON.stringify(all));
     } catch (err) { /* storage blocked */ }
   }
-  function topicFor(room) { return SITE_ID + '-room-' + room; }
   function setSync(text, kind) {
     syncState.textContent = text;
     syncState.className = 'sync' + (kind ? ' ' + kind : '');
@@ -85,10 +85,12 @@
     message.textContent = text || '';
     message.className = 'message' + (kind ? ' ' + kind : '');
   }
-  function updateRoomHeader() {
-    const label = currentRoom || '----';
-    roomDisplay.textContent = label;
-    roomCaption.textContent = '房间 ' + label;
+  function formatStart(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
   function teamCount(list, team) { return list.filter(item => item.team === team).length; }
   function chooseTeamFor(list, requested) {
@@ -99,108 +101,209 @@
     if (a <= d) return a < 5 ? 'attackers' : (d < 5 ? 'defenders' : null);
     return d < 5 ? 'defenders' : (a < 5 ? 'attackers' : null);
   }
-  function applyOp(list, op) {
-    if (!op || op.v !== 1 || op.room !== currentRoom) return;
-    if (op.op === 'add') {
-      const p = op.player;
-      if (!p || !p.uid || !p.gameId) return;
-      if (list.length >= 10) return;
-      const lower = String(p.gameId).toLowerCase();
-      if (list.some(item => String(item.gameId).toLowerCase() === lower)) return;
-      const team = chooseTeamFor(list, p.preferredTeam || 'auto');
-      if (!team) return;
-      list.push({ uid: p.uid, nickname: p.nickname, tag: p.tag, gameId: p.gameId, rank: p.rank || '未定', role: p.role || '自由人', team: team, createdAt: p.createdAt || Date.now() });
-      return;
-    }
-    if (op.op === 'patch') {
-      const i = list.findIndex(item => item.uid === op.uid);
-      if (i < 0) return;
-      const patch = op.patch || {};
-      if (patch.team && patch.team !== list[i].team && teamCount(list, patch.team) >= 5) return;
-      Object.assign(list[i], patch);
-      return;
-    }
-    if (op.op === 'delete') {
-      const i = list.findIndex(item => item.uid === op.uid);
-      if (i >= 0) list.splice(i, 1);
-      return;
-    }
-    if (op.op === 'clear') { list.length = 0; return; }
-    if (op.op === 'start') { startAt = op.value || null; }
-  }
-  async function publish(op, at) {
-    const payload = Object.assign({}, op, { v: 1, by: clientId, at: at || Date.now() });
-    const res = await fetch('https://ntfy.sh/' + topicFor(op.room), {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify(payload)
+  function normalizeTeam(team) { return team === 'defenders' ? 'defenders' : 'attackers'; }
+  function sanitizePlayers(list) {
+    const out = [];
+    if (!Array.isArray(list)) return out;
+    list.forEach(item => {
+      if (!item || !item.gameId) return;
+      if (out.length >= 10) return;
+      const id = String(item.gameId);
+      if (out.some(x => String(x.gameId).toLowerCase() === id.toLowerCase())) return;
+      out.push({
+        uid: String(item.uid || uid()),
+        nickname: String(item.nickname || id.split('#')[0] || '选手'),
+        tag: String(item.tag || id.split('#')[1] || '0000'),
+        gameId: id,
+        rank: RANKS.includes(item.rank) ? item.rank : '未定',
+        role: ROLES.includes(item.role) ? item.role : '自由人',
+        team: normalizeTeam(item.team),
+        createdAt: Number(item.createdAt) || Date.now()
+      });
     });
-    if (!res.ok) throw new Error('publish ' + res.status);
+    return out;
   }
-  async function waitForEvent(op, at) {
-    for (let i = 0; i < 8; i++) {
-      try {
-        const events = await fetchEvents(currentRoom);
-        if (events.some(ev => ev.op.at === at && ev.op.op === op.op)) return true;
-      } catch (err) { /* retry */ }
-      await new Promise(resolve => setTimeout(resolve, 300));
+
+  // ---- minimal MQTT 3.1.1 over WebSocket, one client per broker ----
+  function encodeRemaining(n) {
+    const out = [];
+    let value = n;
+    do {
+      let byte = value % 128;
+      value = Math.floor(value / 128);
+      if (value > 0) byte |= 128;
+      out.push(byte);
+    } while (value > 0);
+    return new Uint8Array(out);
+  }
+  function concatBytes(list) {
+    let total = 0;
+    list.forEach(item => { total += item.length; });
+    const out = new Uint8Array(total);
+    let offset = 0;
+    list.forEach(item => { out.set(item, offset); offset += item.length; });
+    return out;
+  }
+  function encodeString(text) {
+    const bytes = new TextEncoder().encode(text);
+    return concatBytes([new Uint8Array([bytes.length >> 8, bytes.length & 255]), bytes]);
+  }
+  function makePacket(header, body) {
+    return concatBytes([new Uint8Array([header]), encodeRemaining(body.length), body]);
+  }
+  function decodePackets(buffer) {
+    const out = [];
+    let i = 0;
+    while (i < buffer.length) {
+      const header = buffer[i];
+      let mult = 1;
+      let length = 0;
+      let j = i + 1;
+      let byte = 0;
+      do {
+        if (j >= buffer.length) return out;
+        byte = buffer[j];
+        j += 1;
+        length += (byte & 127) * mult;
+        mult *= 128;
+      } while (byte & 128);
+      const start = j;
+      const end = start + length;
+      if (end > buffer.length) return out;
+      out.push({ header: header, body: buffer.subarray(start, end) });
+      i = end;
     }
-    return false;
+    return out;
   }
-  async function fetchEvents(room) {
-    const url = 'https://ntfy.sh/' + topicFor(room) + '/json?poll=1&since=all';
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) throw new Error('ntfy ' + res.status);
-    const text = await res.text();
-    const events = [];
-    text.split(/\r?\n/).forEach(line => {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      try {
-        const e = JSON.parse(trimmed);
-        if (!e || e.event !== 'message') return;
-        const op = JSON.parse(e.message);
-        if (op && op.v === 1 && op.room === room) events.push({ id: e.id, time: e.time, op: op });
-      } catch (err) { /* skip non json */ }
-    });
-    events.sort((a, b) => (a.time - b.time) || a.id.localeCompare(b.id));
-    return events;
+  function readTopic(body) {
+    const length = (body[0] << 8) | body[1];
+    return { value: new TextDecoder().decode(body.subarray(2, 2 + length)), next: 2 + length };
   }
-  async function refresh(options) {
-    if (!ROOM_RE.test(currentRoom)) { players = []; render(); setSync('请输入房间号', 'error'); return false; }
-    if (syncing) return false;
-    syncing = true;
-    if (!(options && options.silent)) setSync('正在同步', 'loading');
-    try {
-      const next = [];
-      startAt = null;
-      const events = await fetchEvents(currentRoom);
-      events.forEach(ev => applyOp(next, ev.op));
-      players = next;
-      writeCache(currentRoom, players);
-      render();
-      setSync('已同步', 'ok');
-      return true;
-    } catch (err) {
-      players = readCache(currentRoom);
-      render();
-      setSync('同步失败，显示本机缓存', 'error');
-      return false;
-    } finally { syncing = false; }
-  }
-  async function commit(op, successMessage) {
-    setSync('正在同步', 'loading');
-    const at = Date.now();
-    try { await publish(op, at); } catch (err) {
-      setSync('同步失败，显示本机缓存', 'error');
-      showMessage('同步失败，操作未提交', 'error');
-      return false;
+
+  function createClient(config, onMessage, onStateChange) {
+    let ws = null;
+    let connected = false;
+    let pingTimer = null;
+    let retryTimer = null;
+    let topic = null;
+    let packetId = 0;
+
+    function connect() {
+      clearTimeout(retryTimer);
+      try { ws = new WebSocket(config.url, ['mqtt']); } catch (err) { scheduleRetry(); return; }
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        const body = concatBytes([encodeString('MQTT'), new Uint8Array([4, 0x02, 0x00, 0x3c]), encodeString('vcr-' + Math.random().toString(16).slice(2, 10))]);
+        ws.send(makePacket(0x10, body));
+      };
+      ws.onmessage = event => {
+        if (!(event.data instanceof ArrayBuffer)) return;
+        decodePackets(new Uint8Array(event.data)).forEach(packet => {
+          const type = packet.header >> 4;
+          if (type === 2) {
+            connected = true;
+            if (topic) sendSubscribe(topic);
+            startPing();
+            onStateChange(config.name, true);
+            return;
+          }
+          if (type === 3) {
+            const info = readTopic(packet.body);
+            const qos = (packet.header >> 1) & 3;
+            let offset = info.next;
+            if (qos > 0) offset += 2;
+            onMessage(info.value, new TextDecoder().decode(packet.body.subarray(offset)));
+          }
+        });
+      };
+      ws.onclose = () => {
+        const wasConnected = connected;
+        connected = false;
+        clearInterval(pingTimer);
+        if (wasConnected) onStateChange(config.name, false);
+        scheduleRetry();
+      };
+      ws.onerror = () => { try { ws.close(); } catch (err) { /* ignore */ } };
     }
-    await waitForEvent(op, at);
-    let ok = await refresh({ silent: true });
-    if (!ok) { await new Promise(resolve => setTimeout(resolve, 300)); ok = await refresh({ silent: true }); }
-    if (ok) showMessage(successMessage, 'ok');
-    return ok;
+    function scheduleRetry() {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(connect, 3000);
+    }
+    function startPing() {
+      clearInterval(pingTimer);
+      pingTimer = setInterval(() => {
+        if (ws && ws.readyState === 1) ws.send(new Uint8Array([0xc0, 0x00]));
+      }, 30000);
+    }
+    function sendSubscribe(nextTopic) {
+      if (!ws || ws.readyState !== 1) return;
+      packetId = (packetId % 65535) + 1;
+      const body = concatBytes([new Uint8Array([packetId >> 8, packetId & 255]), encodeString(nextTopic), new Uint8Array([0])]);
+      ws.send(makePacket(0x82, body));
+    }
+    function sendUnsubscribe(oldTopic) {
+      if (!ws || ws.readyState !== 1 || !oldTopic) return;
+      packetId = (packetId % 65535) + 1;
+      const body = concatBytes([new Uint8Array([packetId >> 8, packetId & 255]), encodeString(oldTopic)]);
+      ws.send(makePacket(0xa2, body));
+    }
+    return {
+      name: config.name,
+      start: connect,
+      isConnected: () => connected,
+      subscribe: nextTopic => {
+        const old = topic;
+        topic = nextTopic;
+        if (connected) {
+          if (old && old !== nextTopic) sendUnsubscribe(old);
+          sendSubscribe(nextTopic);
+        }
+      },
+      publish: (target, payload) => {
+        if (!connected || !ws || ws.readyState !== 1) return false;
+        ws.send(makePacket(0x31, concatBytes([encodeString(target), new TextEncoder().encode(payload)])));
+        return true;
+      }
+    };
+  }
+
+  const hub = (() => {
+    let onDoc = null;
+    let currentTopic = '';
+    let pendingPayload = null;
+    const status = {};
+    const clients = BROKERS.map(config => createClient(config,
+      (topic, payload) => { if (onDoc && topic === currentTopic) onDoc(topic, payload); },
+      (name, connected) => {
+        status[name] = connected;
+        const online = Object.keys(status).filter(key => status[key]);
+        if (online.length) {
+          setSync('实时同步中 · ' + online.length + ' 条线路', 'ok');
+          if (pendingPayload) {
+            const payload = pendingPayload;
+            clients.forEach(client => { if (client.isConnected()) client.publish(currentTopic, payload); });
+          }
+        } else {
+          setSync('连接中…', 'loading');
+        }
+      }
+    ));
+    return {
+      start: handler => { onDoc = handler; clients.forEach(client => client.start()); },
+      subscribe: topic => { currentTopic = topic; clients.forEach(client => client.subscribe(topic)); },
+      publish: (topic, payload) => {
+        pendingPayload = payload;
+        let sent = false;
+        clients.forEach(client => { if (client.publish(topic, payload)) sent = true; });
+        return sent;
+      }
+    };
+  })();
+
+  function renderTeam(team, container) {
+    const teamPlayers = state.players.filter(item => item.team === team).slice(0, 5);
+    container.textContent = '';
+    for (let i = 0; i < 5; i++) container.append(teamPlayers[i] ? createPlayerCard(teamPlayers[i], team) : createEmptySlot(team, i));
   }
   function makeText(tagName, className, text) {
     const node = document.createElement(tagName);
@@ -222,21 +325,6 @@
     select.addEventListener('change', () => onChange(select.value));
     return select;
   }
-  function updateRecord(id, patch) {
-    const item = players.find(record => record.uid === id);
-    if (!item) return;
-    commit({ room: currentRoom, op: 'patch', uid: id, patch: patch }, '已更新选手信息');
-  }
-  function switchTeam(id) {
-    const item = players.find(record => record.uid === id);
-    if (!item) return;
-    const target = item.team === 'attackers' ? 'defenders' : 'attackers';
-    if (teamCount(players, target) >= 5) return showMessage('目标队伍已满', 'error');
-    updateRecord(id, { team: target });
-  }
-  function deleteRecord(id) {
-    commit({ room: currentRoom, op: 'delete', uid: id }, '已移除选手');
-  }
   function createEmptySlot(team, index) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -253,10 +341,8 @@
     const card = document.createElement('div');
     card.className = 'player-card';
     const idLine = makeText('strong', 'player-id', '');
-    const name = item.nickname || String(item.gameId).split('#')[0];
-    const tag = item.tag || String(item.gameId).split('#')[1] || '0000';
-    idLine.append(document.createTextNode(name));
-    idLine.append(makeText('b', '', '#' + tag));
+    idLine.append(document.createTextNode(item.nickname || String(item.gameId).split('#')[0]));
+    idLine.append(makeText('b', '', '#' + (item.tag || '0000')));
     const rank = makeSelect(RANKS, item.rank || '未定', value => updateRecord(item.uid, { rank: value }), 'inline-select', '段位');
     const role = makeSelect(ROLES, item.role || '自由人', value => updateRecord(item.uid, { role: value }), 'inline-select', '位置');
     const switchButton = makeText('button', 'switch-team', team === 'attackers' ? '→防' : '→攻');
@@ -270,23 +356,19 @@
     card.append(idLine, rank, role, switchButton, del);
     return card;
   }
-  function renderTeam(team, container) {
-    const teamPlayers = players.filter(item => item.team === team).slice(0, 5);
-    container.textContent = '';
-    for (let i = 0; i < 5; i++) container.append(teamPlayers[i] ? createPlayerCard(teamPlayers[i], team) : createEmptySlot(team, i));
-  }
   function render() {
-    const a = teamCount(players, 'attackers');
-    const d = teamCount(players, 'defenders');
-    capacity.textContent = players.length + ' / 10';
+    const a = teamCount(state.players, 'attackers');
+    const d = teamCount(state.players, 'defenders');
+    capacity.textContent = state.players.length + ' / 10';
     attackCount.textContent = a + '/5';
     defenseCount.textContent = d + '/5';
-    clearRoom.disabled = players.length === 0;
-    updateRoomHeader();
-    if (startAt) {
-      const d = new Date(startAt);
-      const pad = n => String(n).padStart(2, '0');
-      startTimeDisplay.textContent = '最终开局时间：' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    clearRoom.disabled = state.players.length === 0;
+    const label = currentRoom || '----';
+    roomDisplay.textContent = label;
+    roomCaption.textContent = '房间 ' + label;
+    const formatted = formatStart(state.startAt);
+    if (formatted) {
+      startTimeDisplay.textContent = '最终开局时间：' + formatted;
       startTimeDisplay.className = 'start-time ok';
     } else {
       startTimeDisplay.textContent = '最终开局时间：未设置';
@@ -295,63 +377,126 @@
     renderTeam('attackers', attackSlots);
     renderTeam('defenders', defenseSlots);
   }
+  function publishState(nextState, successMessage) {
+    state = nextState;
+    writeCache(currentRoom, state);
+    render();
+    const sent = hub.publish(currentTopic, JSON.stringify(state));
+    if (sent) showMessage(successMessage, 'ok');
+    else showMessage('已存到本机，网络恢复后自动同步', 'error');
+    return true;
+  }
+  function draft() {
+    return { v: 1, room: currentRoom, players: state.players.map(item => Object.assign({}, item)), startAt: state.startAt, rev: Date.now() };
+  }
+  function updateRecord(id, patch) {
+    const next = draft();
+    const item = next.players.find(record => record.uid === id);
+    if (!item) return;
+    if (patch.team && patch.team !== item.team && teamCount(next.players, patch.team) >= 5) {
+      showMessage('目标队伍已满', 'error');
+      return;
+    }
+    Object.assign(item, patch);
+    publishState(next, '已更新选手信息');
+  }
+  function switchTeam(id) {
+    const item = state.players.find(record => record.uid === id);
+    if (!item) return;
+    updateRecord(id, { team: normalizeTeam(item.team === 'attackers' ? 'defenders' : 'attackers') });
+  }
+  function deleteRecord(id) {
+    const next = draft();
+    next.players = next.players.filter(record => record.uid !== id);
+    publishState(next, '已移除选手');
+  }
+  function applyIncoming(topic, payload) {
+    if (topic !== currentTopic) return;
+    let doc;
+    try { doc = JSON.parse(payload); } catch (err) { return; }
+    if (!doc || doc.v !== 1 || String(doc.room) !== currentRoom) return;
+    const rev = Number(doc.rev) || 0;
+    if (rev < lastIncomingRev) return;
+    lastIncomingRev = rev;
+    state = { v: 1, room: currentRoom, players: sanitizePlayers(doc.players), startAt: Number(doc.startAt) || null, rev: rev };
+    writeCache(currentRoom, state);
+    render();
+  }
+  function joinRoom(room) {
+    currentRoom = room;
+    currentTopic = room ? topicFor(room) : '';
+    state = { v: 1, room: room, players: [], startAt: null, rev: 0 };
+    lastIncomingRev = 0;
+    const cached = readCache(room);
+    state.players = sanitizePlayers(cached.players);
+    state.startAt = cached.startAt;
+    state.rev = cached.rev;
+    render();
+    if (currentTopic) hub.subscribe(currentTopic);
+  }
 
   roomInput.addEventListener('input', () => {
     roomInput.value = normalizeRoom(roomInput.value);
-    currentRoom = normalizeRoom(roomInput.value);
-    writeLastRoom(currentRoom);
-    players = [];
-    startAt = null;
-    render();
-    setSync('正在同步', 'loading');
+    writeLastRoom(roomInput.value);
     clearTimeout(roomTimer);
-    roomTimer = setTimeout(() => { refresh(); }, 250);
+    roomTimer = setTimeout(() => { joinRoom(normalizeRoom(roomInput.value)); }, 250);
   });
-  form.addEventListener('submit', async event => {
+  form.addEventListener('submit', event => {
     event.preventDefault();
     const parsed = parseGameId(gameInput.value);
     const room = normalizeRoom(roomInput.value);
-    if (!parsed) return showMessage('请填写游戏 ID，格式：昵称#1234', 'error');
+    if (!parsed) return showMessage('请填写游戏 ID，格式：昵称#1234（标签只能是数字）', 'error');
     if (!ROOM_RE.test(room)) return showMessage('请填写 3–12 位数字房间号', 'error');
-    const previousRoom = currentRoom;
-    currentRoom = room;
+    if (room !== currentRoom) joinRoom(room);
     roomInput.value = room;
     writeLastRoom(room);
-    if (previousRoom !== room) { players = []; render(); }
-    const ok = await refresh({ silent: true });
-    if (!ok) return;
-    if (players.length >= 10) return showMessage('房间 10 个席位已满', 'error');
+    if (state.players.length >= 10) return showMessage('房间 10 个席位已满', 'error');
     const lower = parsed.gameId.toLowerCase();
-    if (players.some(item => String(item.gameId).toLowerCase() === lower)) return showMessage('该游戏 ID 已报名此房间', 'error');
-    const op = { room: room, op: 'add', player: { uid: uid(), nickname: parsed.nickname, tag: parsed.tag, gameId: parsed.gameId, preferredTeam: teamSelect.value, rank: rankSelect.value, role: roleSelect.value, createdAt: Date.now() } };
-    const done = await commit(op, '已保存：' + parsed.gameId + ' → 共享名单');
-    if (done) { gameInput.value = ''; gameInput.focus(); }
+    if (state.players.some(item => String(item.gameId).toLowerCase() === lower)) return showMessage('该游戏 ID 已报名此房间', 'error');
+    const next = draft();
+    const team = chooseTeamFor(next.players, teamSelect.value);
+    if (!team) return showMessage('攻防两边都满了，先删掉一个选手', 'error');
+    next.players.push({
+      uid: uid(),
+      nickname: parsed.nickname,
+      tag: parsed.tag,
+      gameId: parsed.gameId,
+      rank: RANKS.includes(rankSelect.value) ? rankSelect.value : '未定',
+      role: ROLES.includes(roleSelect.value) ? roleSelect.value : '自由人',
+      team: team,
+      createdAt: Date.now()
+    });
+    publishState(next, '已保存：' + parsed.gameId + ' → ' + TEAM_LABEL[team]);
+    gameInput.value = '';
+    gameInput.focus();
   });
-  refreshRoom.addEventListener('click', () => refresh());
-  clearRoom.addEventListener('click', async () => {
-    if (!ROOM_RE.test(currentRoom) || !players.length) return;
+  refreshRoom.addEventListener('click', () => {
+    if (currentTopic) hub.subscribe(currentTopic);
+  });
+  clearRoom.addEventListener('click', () => {
+    if (!ROOM_RE.test(currentRoom) || !state.players.length) return;
     if (!window.confirm('清空本房间报名名单？')) return;
-    await commit({ room: currentRoom, op: 'clear' }, '本房间名单已清空');
+    const next = draft();
+    next.players = [];
+    publishState(next, '本房间名单已清空');
   });
-  setStart.addEventListener('click', async () => {
+  setStart.addEventListener('click', () => {
     if (!startDate.value || !startTime.value) return showMessage('请选择开局日期和开局时间', 'error');
     const ts = new Date(startDate.value + 'T' + startTime.value).getTime();
-    if (Number.isNaN(ts)) return showMessage('开局时间格式不正确', 'error');
+    if (isNaN(ts)) return showMessage('开局时间格式不正确', 'error');
     if (!ROOM_RE.test(currentRoom)) return showMessage('请先填写有效房间号', 'error');
-    await commit({ room: currentRoom, op: 'start', value: ts }, '开局时间已同步');
+    const next = draft();
+    next.startAt = ts;
+    publishState(next, '最终开局时间已同步：' + formatStart(ts));
   });
+
+  hub.start(applyIncoming);
 
   const params = new URLSearchParams(location.search);
   let startRoom = normalizeRoom(params.get('room'));
   if (!ROOM_RE.test(startRoom)) startRoom = normalizeRoom(readLastRoom());
   if (!ROOM_RE.test(startRoom)) startRoom = DEFAULT_ROOM;
-  currentRoom = startRoom;
   roomInput.value = startRoom;
   writeLastRoom(startRoom);
-  render();
-  setSync('正在同步', 'loading');
-  refresh();
-  setInterval(() => { if (!document.hidden) refresh({ silent: true }); }, POLL_MS);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh({ silent: true }); });
-  window.addEventListener('online', () => refresh({ silent: true }));
+  joinRoom(startRoom);
 })();
