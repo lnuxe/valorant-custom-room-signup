@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f1923">
+  <meta name="description" content="无畏契约自定义房间模拟报名网站：输入昵称与 #数字标签，自动分队、登记名单并导出。">
+  <title>自定义房间报名终端 // CUSTOM ROOM</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="noise" aria-hidden="true"></div>
+  <div class="map-backdrop" aria-hidden="true">
+    <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+      <path d="M120 790 L320 610 L520 650 L720 420 L950 470 L1170 240 L1490 320 L1490 900 L120 900 Z" fill="#53d8c5" opacity=".035"/>
+      <path d="M80 720 L340 560 L520 590 L690 380 L930 420 L1130 190 L1530 270" fill="none" stroke="#8ecac6" stroke-width="2" opacity=".18"/>
+      <path d="M0 220 L260 220 L340 300 L620 300 L700 220 L980 220 L1080 120 L1600 120" fill="none" stroke="#ff4655" stroke-width="2" opacity=".12"/>
+      <path d="M220 900 L220 680 L390 520 L390 330 L560 330" fill="none" stroke="#d7e2e7" stroke-width="1" opacity=".10"/>
+      <path d="M1320 900 L1320 700 L1190 590 L1190 420 L1040 300" fill="none" stroke="#d7e2e7" stroke-width="1" opacity=".10"/>
+      <circle cx="720" cy="420" r="96" fill="none" stroke="#d7e2e7" stroke-width="1" opacity=".10"/>
+      <circle cx="720" cy="420" r="150" fill="none" stroke="#d7e2e7" stroke-width="1" opacity=".06"/>
+    </svg>
+  </div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="返回报名首页">
+        <span class="brand-mark" aria-hidden="true">V</span>
+        <span class="brand-copy">
+          <span class="eyebrow">CUSTOM ROOM SIMULATOR</span>
+          <strong>无畏契约 · 自定义房间</strong>
+        </span>
+      </a>
+      <nav class="primary-nav" aria-label="主导航">
+        <a class="active" href="#home">HOME</a>
+        <a href="#roster">COLLECTION</a>
+        <a href="#roster">CAREER</a>
+        <a href="#settings">STORE</a>
+        <a href="#signup">SOCIAL</a>
+      </nav>
+      <div class="account-block">
+        <span class="account-status"><i></i> ONLINE</span>
+        <span class="account-name">房主 <b>COMMANDER</b></span>
+        <span class="account-level">LV. 212</span>
+      </div>
+    </header>
+
+    <div class="header-underlay">
+      <div class="play-tab">PLAY <span>▼</span></div>
+      <nav class="mode-bar" aria-label="游戏模式">
+        <button type="button" data-mode-tab="unrated">UNRATED</button>
+        <button type="button" data-mode-tab="spike">SPIKE RUSH</button>
+        <button type="button" class="active" data-mode-tab="custom">CUSTOM GAME</button>
+        <button type="button" data-mode-tab="deathmatch">DEATHMATCH</button>
+        <button type="button" data-mode-tab="escalation">ESCALATION</button>
+        <button type="button" data-mode-tab="team">TEAM DEATHMATCH</button>
+      </nav>
+      <div class="room-chip">
+        <span>ROOM</span>
+        <strong id="header-room-code">----</strong>
+        <button type="button" id="copy-code" aria-label="复制房间代码">复制</button>
+      </div>
+    </div>
+
+    <main class="game-grid">
+      <aside class="panel room-panel" id="settings">
+        <div class="panel-heading">
+          <div><span class="kicker">01 / CONFIG</span><h2>房间配置</h2></div>
+          <span class="panel-index">CUSTOM</span>
+        </div>
+        <div class="room-ticket">
+          <span class="ticket-label">PARTY CODE</span>
+          <strong id="ticket-room-code">----</strong>
+          <small>本地模拟房间 · 10 人上限</small>
+        </div>
+        <div class="config-list">
+          <label class="config-field" for="config-mode"><span>MODE / 模式</span>
+            <select id="config-mode" data-config="mode">
+              <option value="standard">STANDARD / 标准</option>
+              <option value="swiftplay">SWIFTPLAY / 迅捷</option>
+              <option value="spikerush">SPIKE RUSH / 爆能快攻</option>
+            </select>
+          </label>
+          <label class="config-field" for="config-map"><span>MAP / 地图</span>
+            <select id="config-map" data-config="map">
+              <option value="ascent">ASCENT / 亚海悬城</option>
+              <option value="bind">BIND / 源工重镇</option>
+              <option value="lotus">LOTUS / 莲华古城</option>
+              <option value="sunset">SUNSET / 日落之城</option>
+            </select>
+          </label>
+          <label class="config-field" for="config-server"><span>SERVER / 服务器</span>
+            <select id="config-server" data-config="server">
+              <option value="shanghai">SHANGHAI / 上海</option>
+              <option value="hongkong">HONG KONG / 香港</option>
+              <option value="tokyo">TOKYO / 东京</option>
+            </select>
+          </label>
+        </div>
+        <div class="switch-list">
+          <label class="switch-row"><span><b>CHEATS</b><small>无限技能模拟</small></span><input type="checkbox" id="config-cheats" data-config="cheats"><i aria-hidden="true"></i></label>
+          <label class="switch-row"><span><b>AUTOBALANCE</b><small>自动分配到人数较少队伍</small></span><input type="checkbox" id="config-autobalance" data-config="autobalance" checked><i aria-hidden="true"></i></label>
+        </div>
+        <div class="capacity-card">
+          <div class="capacity-line"><span>ROOM CAPACITY</span><strong id="capacity-text">0 / 10</strong></div>
+          <div class="capacity-track"><i id="capacity-bar"></i></div>
+          <div class="status-line"><span id="room-status">WAITING FOR PLAYERS</span><span id="room-clock">--:--</span></div>
+        </div>
+        <div class="side-actions">
+          <button type="button" class="ghost-button" id="export-roster">导出名单</button>
+          <button type="button" class="ghost-button" id="load-demo">演示数据</button>
+          <button type="button" class="ghost-button danger" id="clear-roster">清空名单</button>
+        </div>
+        <p class="side-note">数据仅保存在当前浏览器的 localStorage，不连接游戏服务器。</p>
+      </aside>
+
+      <section class="panel roster-panel" id="roster">
+        <div class="panel-heading wide">
+          <div><span class="kicker">02 / LOBBY</span><h2>队伍名单 <em>TEAM ROSTER</em></h2></div>
+          <div class="roster-meta"><span class="live-dot"></span><span id="roster-summary">0 PLAYERS CONNECTED</span></div>
+        </div>
+        <div class="teams">
+          <article class="team team-attack" data-team="attackers">
+            <header class="team-head">
+              <div><span class="team-code">A</span><div><strong>ATTACKERS</strong><small>进攻方</small></div></div>
+              <b id="attack-count">0/5</b>
+            </header>
+            <div class="slots" id="attack-slots" aria-live="polite"></div>
+          </article>
+          <div class="versus" aria-hidden="true"><span>VS</span><i></i></div>
+          <article class="team team-defense" data-team="defenders">
+            <header class="team-head">
+              <div><span class="team-code">D</span><div><strong>DEFENDERS</strong><small>防守方</small></div></div>
+              <b id="defense-count">0/5</b>
+            </header>
+            <div class="slots" id="defense-slots" aria-live="polite"></div>
+          </article>
+        </div>
+        <footer class="lobby-footer">
+          <div class="invite-code"><span>PARTY CODE</span><strong id="footer-room-code">----</strong></div>
+          <div class="footer-actions">
+            <button type="button" class="text-button" id="copy-invite">INVITE / 复制邀请</button>
+            <button type="button" class="text-button muted" id="leave-party">LEAVE PARTY</button>
+            <button type="button" class="primary-button compact" id="start-match">开始模拟 <span>▶</span></button>
+          </div>
+        </footer>
+      </section>
+
+      <aside class="panel signup-panel" id="signup">
+        <div class="panel-heading">
+          <div><span class="kicker">03 / ENLIST</span><h2>报名登记</h2></div>
+          <span class="panel-index">SIGN UP</span>
+        </div>
+        <p class="signup-lead">输入 <b>昵称</b> 与 <b>#数字标签</b>，系统会生成 Riot ID 并自动写入队伍席位。</p>
+        <div class="id-preview" id="id-preview" aria-live="polite">
+          <span>RIOT ID PREVIEW</span><strong id="preview-name">玩家昵称</strong><b id="preview-tag">#0000</b>
+        </div>
+        <form id="signup-form" novalidate>
+          <div class="id-fields">
+            <label class="field name-field" for="nickname"><span>昵称 / NAME</span><input id="nickname" name="nickname" type="text" maxlength="32" autocomplete="off" placeholder="例如 Jett" required></label>
+            <label class="field tag-field" for="tagline"><span>标签 / TAG</span><div class="tag-input"><i>#</i><input id="tagline" name="tagline" type="text" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="1024" required></div></label>
+          </div>
+          <p class="field-hint">支持直接粘贴 <code>Jett#1024</code>；标签接受 1–5 位数字。</p>
+          <div class="two-fields">
+            <label class="field" for="team-select"><span>队伍 / TEAM</span>
+              <select id="team-select" name="team">
+                <option value="auto">AUTOBALANCE / 自动补位</option>
+                <option value="attackers">ATTACKERS / 进攻方</option>
+                <option value="defenders">DEFENDERS / 防守方</option>
+              </select>
+            </label>
+            <label class="field" for="role-select"><span>职责 / ROLE</span>
+              <select id="role-select" name="role">
+                <option value="决斗">决斗 DUELIST</option>
+                <option value="先锋">先锋 INITIATOR</option>
+                <option value="控场">控场 CONTROLLER</option>
+                <option value="哨卫">哨卫 SENTINEL</option>
+                <option value="自由人">自由人 FLEX</option>
+              </select>
+            </label>
+          </div>
+          <label class="field" for="note"><span>备注 / NOTE <small>可选</small></span><input id="note" name="note" type="text" maxlength="30" autocomplete="off" placeholder="例如：19:30 后在线"></label>
+          <div class="form-actions">
+            <button type="submit" class="primary-button">确认报名 <span>ENLIST</span></button>
+            <button type="reset" class="ghost-button">清空</button>
+          </div>
+          <div class="form-message" id="form-message" role="status" aria-live="polite"></div>
+        </form>
+        <div class="friends-panel">
+          <div class="friends-head"><span>FRIENDS</span><b>OFFLINE / 观战席</b></div>
+          <ul>
+            <li><i>A</i><span>ROOM BOT</span><small>等待邀请</small></li>
+            <li><i>S</i><span>SPECTATOR 01</span><small>未报名</small></li>
+            <li><i>O</i><span>SPECTATOR 02</span><small>未报名</small></li>
+          </ul>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="site-footer">
+      <span>CUSTOM ROOM SIGNUP / LOCAL SIMULATION</span>
+      <span>UI 参考：<a href="https://interfaceingame.com/screenshots/valorant-custom-game/" target="_blank" rel="noreferrer">Interface In Game</a> · <a href="https://www.esports.net/news/valorant/how-to-make-custom-valorant-games-with-friends/" target="_blank" rel="noreferrer">Esports.net</a></span>
+    </footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>
