@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f1923">
-  <meta name="description" content="填写游戏 ID 与房间号，本地保存报名记录。">
+  <meta name="description" content="填写游戏 ID 与房间号，选择攻防、段位和位置，查看 10 人房间名单。">
   <title>自定义房间报名 · 中文版</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
@@ -18,37 +18,74 @@
         <span class="badge">中文版</span>
         <h1>自定义房间报名</h1>
       </div>
-      <span class="mode">CUSTOM ROOM</span>
+      <div class="room-chip">房间号 <strong id="room-display">----</strong></div>
     </header>
 
-    <p class="intro">填写游戏 ID 和房间号，保存报名记录。</p>
+    <p class="intro">填写游戏 ID 与房间号，选择攻防、段位和位置。</p>
 
     <section class="card">
       <form id="signup-form" novalidate>
         <div class="fields">
-          <label class="field" for="room-no">
-            <span>房间号</span>
-            <input id="room-no" name="room" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="例如 2049" required>
+          <label class="field" for="room-no"><span>房间号</span><input id="room-no" name="room" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="例如 2049" required></label>
+          <label class="field" for="game-id"><span>游戏 ID</span><input id="game-id" name="gameId" type="text" maxlength="32" autocomplete="off" placeholder="例如 Jett#1024" required></label>
+          <label class="field" for="team-select"><span>攻防</span>
+            <select id="team-select" name="team">
+              <option value="auto">自动补位</option>
+              <option value="attackers">进攻方</option>
+              <option value="defenders">防守方</option>
+            </select>
           </label>
-          <label class="field" for="game-id">
-            <span>游戏 ID</span>
-            <input id="game-id" name="gameId" type="text" maxlength="32" autocomplete="off" placeholder="例如 Jett#1024" required>
+          <label class="field" for="rank-select"><span>段位</span>
+            <select id="rank-select" name="rank">
+              <option value="未定">未定</option>
+              <option value="青铜">青铜</option>
+              <option value="白银">白银</option>
+              <option value="黄金">黄金</option>
+              <option value="白金">白金</option>
+              <option value="钻石">钻石</option>
+              <option value="超凡">超凡</option>
+              <option value="不朽">不朽</option>
+              <option value="辐能">辐能</option>
+            </select>
           </label>
+          <label class="field" for="role-select"><span>位置</span>
+            <select id="role-select" name="role">
+              <option value="决斗">决斗</option>
+              <option value="先锋">先锋</option>
+              <option value="控场">控场</option>
+              <option value="哨卫">哨卫</option>
+              <option value="自由人">自由人</option>
+            </select>
+          </label>
+          <button class="save" type="submit">保存报名 <span>→</span></button>
         </div>
-        <p class="hint">游戏 ID 格式：昵称#数字标签；房间号 3–12 位数字。</p>
-        <button class="save" type="submit">保存报名 <span>→</span></button>
+        <p class="hint">游戏 ID 格式：昵称#数字标签；房间号 3–12 位数字；攻防各 5 席，共 10 人。</p>
         <div class="message" id="message" role="status" aria-live="polite"></div>
       </form>
+    </section>
 
-      <div class="list-head">
-        <h2>已保存报名</h2>
-        <div class="list-actions">
-          <span id="count">0 条</span>
-          <button type="button" id="clear-all">清空</button>
+    <section class="roster-card">
+      <div class="roster-head">
+        <div>
+          <h2>10 人房间名单</h2>
+          <p id="room-caption">房间 ----</p>
+        </div>
+        <div class="roster-actions">
+          <span id="capacity">0 / 10</span>
+          <button type="button" id="clear-room">清空本房间</button>
         </div>
       </div>
-      <ul class="records" id="records" aria-live="polite"></ul>
-      <p class="empty" id="empty">暂无报名记录。</p>
+      <div class="teams">
+        <article class="team attack">
+          <header><strong>进攻方</strong><span id="attack-count">0/5</span></header>
+          <div class="slots" id="attack-slots" aria-live="polite"></div>
+        </article>
+        <div class="versus" aria-hidden="true"><span>VS</span><i></i></div>
+        <article class="team defense">
+          <header><strong>防守方</strong><span id="defense-count">0/5</span></header>
+          <div class="slots" id="defense-slots" aria-live="polite"></div>
+        </article>
+      </div>
     </section>
 
     <footer class="foot">数据保存在本浏览器 · 自定义房间模拟报名</footer>
